@@ -1,0 +1,7 @@
+.env
+threat_intel.db
+threat_intel.db-wal
+threat_intel.db-shm
+venv/
+__pycache__/
+data/
