@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local Threat Intel Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #f87171;
+      --warn: #fbbf24;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 1360px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; }
+    input[type="text"] {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 6px;
+      min-width: 240px;
+    }
+    button {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .grid-stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; }
+    .stat-value { font-size: 1.6rem; font-weight: 700; margin-top: 6px; }
+    h2 { font-size: 1.15rem; margin: 24px 0 12px; }
+    .table-wrap {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 600; background: rgba(15, 23, 42, 0.45); }
+    tr:last-child td { border-bottom: none; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      color: var(--accent);
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .badge-mal { background: rgba(248, 113, 113, 0.18); color: var(--danger); }
+    .badge-pend { background: rgba(251, 191, 36, 0.18); color: var(--warn); }
+    .badge-clean { background: rgba(52, 211, 153, 0.18); color: var(--ok); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    #status-msg { color: var(--muted); font-size: 0.85rem; margin-bottom: 12px; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Local Threat Intelligence Dashboard</h1>
+        <div class="subtitle">MalwareBazaar + VirusTotal + Barracuda RSS · Auto-poll every {{ stats.interval_minutes }}m</div>
+      </div>
+      <form class="controls" method="get" action="/">
+        <input type="text" name="q" value="{{ q }}" placeholder="Filter hash, file, signature, CVE..." />
+        <button type="submit">Filter</button>
+        {% if q %}
+          <a href="/"><button type="button" class="secondary">Clear</button></a>
+        {% endif %}
+        <button type="button" id="refresh-btn" class="secondary" onclick="runRefresh()">Refresh Now</button>
+      </form>
+    </header>
+
+    <div id="status-msg"></div>
+
+    <div class="grid-stats">
+      <div class="card">
+        <div class="stat-label">Tracked IOCs (SHA-256)</div>
+        <div class="stat-value">{{ stats.total_iocs }}</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">VT Malicious Flagged</div>
+        <div class="stat-value">{{ stats.vt_flagged }}</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Advisories (Barracuda RSS)</div>
+        <div class="stat-value">{{ stats.total_advisories }}</div>
+      </div>
+    </div>
+
+    <h2>Malware &amp; Enrichment IOCs</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>SHA-256</th>
+            <th>File / Type</th>
+            <th>Signature / Tags</th>
+            <th>VirusTotal</th>
+            <th>First Seen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in iocs %}
+          <tr>
+            <td><code>{{ row.sha256[:16] }}...</code></td>
+            <td>
+              <div><strong>{{ row.file_name }}</strong></div>
+              <div style="color: var(--muted); font-size: 0.8rem;">{{ row.file_type }}</div>
+            </td>
+            <td>
+              <div>{{ row.signature }}</div>
+              <div style="color: var(--muted); font-size: 0.8rem;">{{ row.tags or "—" }}</div>
+            </td>
+            <td>
+              {% if row.vt_malicious > 0 %}
+                <span class="badge badge-mal">{{ row.vt_malicious }}/{{ row.vt_total }}</span>
+              {% elif row.vt_malicious == -1 %}
+                <span class="badge badge-pend">Pending</span>
+              {% else %}
+                <span class="badge badge-clean">{{ row.vt_malicious }}/{{ row.vt_total }}</span>
+              {% endif %}
+              <div style="color: var(--muted); font-size: 0.8rem; margin-top: 3px;">{{ row.vt_threat_label or "" }}</div>
+            </td>
+            <td style="color: var(--muted); font-size: 0.82rem;">{{ row.first_seen }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" style="color: var(--muted);">No IOCs match the current view.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Barracuda Advisories &amp; Extracted CVEs</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Title</th>
+            <th>CVEs</th>
+            <th>Published</th>
+            <th>Summary</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for adv in advisories %}
+          <tr>
+            <td>
+              {% if adv.link %}
+                <a href="{{ adv.link }}" target="_blank" rel="noopener noreferrer"><strong>{{ adv.title }}</strong></a>
+              {% else %}
+                <strong>{{ adv.title }}</strong>
+              {% endif %}
+            </td>
+            <td><code>{{ adv.extracted_cves or "None detected" }}</code></td>
+            <td style="color: var(--muted); font-size: 0.82rem;">{{ adv.published }}</td>
+            <td style="color: var(--muted); max-width: 520px;">{{ adv.summary[:240] }}{% if adv.summary|length > 240 %}...{% endif %}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" style="color: var(--muted);">No advisories match the current view.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    async function runRefresh() {
+      const btn = document.getElementById("refresh-btn");
+      const msg = document.getElementById("status-msg");
+      btn.disabled = true;
+      msg.textContent = "Running collectors and VirusTotal enrichment...";
+      try {
+        const res = await fetch("/api/refresh", { method: "POST" });
+        const data = await res.json();
+        msg.textContent = data.message || "Done.";
+        if (res.ok) {
+          setTimeout(() => window.location.reload(), 600);
+        } else {
+          btn.disabled = false;
+        }
+      } catch (err) {
+        msg.textContent = "Refresh error: " + err;
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>

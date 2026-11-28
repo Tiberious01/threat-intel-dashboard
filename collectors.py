@@ -29,7 +29,7 @@ def collect_malwarebazaar(limit: int = 25) -> int:
         return 0
 
     headers = {"Auth-Key": MB_AUTH_KEY}
-    payload = {"query": "get_recent", "selector": str(limit)}
+    payload = {"query": "get_recent", "selector": "100"}
 
     try:
         resp = requests.post(MB_API_URL, headers=headers, data=payload, timeout=20)
@@ -39,7 +39,12 @@ def collect_malwarebazaar(limit: int = 25) -> int:
         print(f"[MB] Fetch failed: {exc}")
         return 0
 
-    samples = data.get("data") or []
+    status = data.get("query_status")
+    if status != "ok":
+        print(f"[MB] API status: {status}")
+        return 0
+
+    samples = (data.get("data") or [])[:limit]
     count = 0
     for sample in samples:
         if sample.get("sha256_hash"):
