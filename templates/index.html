@@ -35,7 +35,7 @@
     }
     h1 { margin: 0; font-size: 1.5rem; }
     .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
-    .controls { display: flex; gap: 10px; flex-wrap: wrap; }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     input[type="text"] {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -58,6 +58,19 @@
       color: var(--text);
       border: 1px solid var(--border);
     }
+    button.mini {
+      padding: 3px 8px;
+      font-size: 0.74rem;
+      border-radius: 4px;
+      background: rgba(15, 23, 42, 0.7);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-weight: 500;
+    }
+    button.mini:hover, button.secondary:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .grid-stats {
       display: grid;
@@ -73,7 +86,15 @@
     }
     .stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; }
     .stat-value { font-size: 1.6rem; font-weight: 700; margin-top: 6px; }
-    h2 { font-size: 1.15rem; margin: 24px 0 12px; }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin: 24px 0 12px;
+      flex-wrap: wrap;
+    }
+    h2 { font-size: 1.15rem; margin: 0; }
     .table-wrap {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -94,6 +115,13 @@
       font-size: 0.82rem;
       color: var(--accent);
     }
+    .action-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
     .badge {
       display: inline-block;
       padding: 2px 8px;
@@ -107,6 +135,56 @@
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
     #status-msg { color: var(--muted); font-size: 0.85rem; margin-bottom: 12px; min-height: 1.2em; }
+
+    /* KQL Export Modal */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.78);
+      z-index: 50;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      max-width: 860px;
+      width: 100%;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .modal-header h3 { margin: 0; font-size: 1.1rem; }
+    textarea.kql-box {
+      width: 100%;
+      min-height: 290px;
+      background: #0b1120;
+      color: #e2e8f0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      line-height: 1.45;
+      resize: vertical;
+    }
+    .modal-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
   </style>
 </head>
 <body>
@@ -114,14 +192,15 @@
     <header>
       <div>
         <h1>Local Threat Intelligence Dashboard</h1>
-        <div class="subtitle">MalwareBazaar + VirusTotal + Barracuda RSS · Auto-poll every {{ stats.interval_minutes }}m</div>
+        <div class="subtitle">MalwareBazaar + VirusTotal + Barracuda RSS + OpenPhish · Auto-poll every {{ stats.interval_minutes }}m</div>
       </div>
       <form class="controls" method="get" action="/">
-        <input type="text" name="q" value="{{ q }}" placeholder="Filter hash, file, signature, CVE..." />
+        <input type="text" name="q" value="{{ q }}" placeholder="Filter hash, file, signature, CVE, domain..." />
         <button type="submit">Filter</button>
         {% if q %}
           <a href="/"><button type="button" class="secondary">Clear</button></a>
         {% endif %}
+        <button type="button" id="kql-btn" class="secondary" onclick="openKqlExport()">Export KQL</button>
         <button type="button" id="refresh-btn" class="secondary" onclick="runRefresh()">Refresh Now</button>
       </form>
     </header>
@@ -141,15 +220,23 @@
         <div class="stat-label">Advisories (Barracuda RSS)</div>
         <div class="stat-value">{{ stats.total_advisories }}</div>
       </div>
+      <div class="card">
+        <div class="stat-label">Active Phishing URLs</div>
+        <div class="stat-value">{{ stats.total_phishing }}</div>
+      </div>
     </div>
 
-    <h2>Malware &amp; Enrichment IOCs</h2>
+    <div class="section-head">
+      <h2>Malware &amp; Enrichment IOCs</h2>
+      <button type="button" class="mini" onclick="copyAllHashes(this)">Copy Visible SHA-256s</button>
+    </div>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
             <th>SHA-256</th>
-            <th>File / Type</th>
+            <th>File Name</th>
+            <th>File Type</th>
             <th>Signature / Tags</th>
             <th>VirusTotal</th>
             <th>First Seen</th>
@@ -157,14 +244,24 @@
         </thead>
         <tbody>
           {% for row in iocs %}
-          <tr>
-            <td><code>{{ row.sha256[:16] }}...</code></td>
+          <tr data-sha256="{{ row.sha256 }}">
             <td>
-              <div><strong>{{ row.file_name }}</strong></div>
-              <div style="color: var(--muted); font-size: 0.8rem;">{{ row.file_type }}</div>
+              <a
+                href="https://www.virustotal.com/gui/file/{{ row.sha256 }}/detection"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="{{ row.sha256 }}"
+              >
+                <code>{{ row.sha256[:16] }}...</code>
+              </a>
+              <div class="action-row">
+                <button type="button" class="mini" onclick='copyText({{ row.sha256 | tojson }}, this)'>Copy SHA-256</button>
+              </div>
             </td>
+            <td><strong>{{ row.file_name or "Unknown" }}</strong></td>
+            <td style="color: var(--muted); font-size: 0.82rem;">{{ row.file_type or "—" }}</td>
             <td>
-              <div>{{ row.signature }}</div>
+              <div>{{ row.signature or "—" }}</div>
               <div style="color: var(--muted); font-size: 0.8rem;">{{ row.tags or "—" }}</div>
             </td>
             <td>
@@ -180,13 +277,15 @@
             <td style="color: var(--muted); font-size: 0.82rem;">{{ row.first_seen }}</td>
           </tr>
           {% else %}
-          <tr><td colspan="5" style="color: var(--muted);">No IOCs match the current view.</td></tr>
+          <tr><td colspan="6" style="color: var(--muted);">No IOCs match the current view.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
 
-    <h2>Barracuda Advisories &amp; Extracted CVEs</h2>
+    <div class="section-head">
+      <h2>Barracuda Advisories &amp; Extracted CVEs</h2>
+    </div>
     <div class="table-wrap">
       <table>
         <thead>
@@ -206,8 +305,22 @@
               {% else %}
                 <strong>{{ adv.title }}</strong>
               {% endif %}
+              <div class="action-row">
+                <button
+                  type="button"
+                  class="mini"
+                  onclick='copyText({{ (adv.title ~ " | CVEs: " ~ (adv.extracted_cves or "None") ~ " | " ~ (adv.link or "")) | tojson }}, this)'
+                >Copy Ref</button>
+              </div>
             </td>
-            <td><code>{{ adv.extracted_cves or "None detected" }}</code></td>
+            <td>
+              <code>{{ adv.extracted_cves or "None detected" }}</code>
+              {% if adv.extracted_cves %}
+                <div class="action-row">
+                  <button type="button" class="mini" onclick='copyText({{ adv.extracted_cves | tojson }}, this)'>Copy CVEs</button>
+                </div>
+              {% endif %}
+            </td>
             <td style="color: var(--muted); font-size: 0.82rem;">{{ adv.published }}</td>
             <td style="color: var(--muted); max-width: 520px;">{{ adv.summary[:240] }}{% if adv.summary|length > 240 %}...{% endif %}</td>
           </tr>
@@ -217,9 +330,282 @@
         </tbody>
       </table>
     </div>
+
+    <div class="section-head">
+      <h2>Active Phishing URLs (OpenPhish)</h2>
+      <div class="action-row" style="margin-top: 0;">
+        <button type="button" class="mini" id="toggle-defang-all-btn" onclick="toggleDefangAll(this)">Defang All</button>
+        <button type="button" class="mini" onclick="copyAllPhishingUrls(this)">Copy Visible URLs</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Domain</th>
+            <th>Phishing URL</th>
+            <th>Source</th>
+            <th>First Seen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for phish in phishing_urls %}
+          <tr data-raw-url="{{ phish.url }}" data-raw-domain="{{ phish.domain }}">
+            <td>
+              <strong class="phish-domain-text">{{ phish.domain }}</strong>
+              <div class="action-row">
+                <button type="button" class="mini" onclick="copyPhishDomain(this, false)">Copy</button>
+                <button type="button" class="mini" onclick="copyPhishDomain(this, true)">Copy Defanged</button>
+              </div>
+            </td>
+            <td style="max-width: 560px; word-break: break-all;">
+              <code class="phish-url-text">{{ phish.url }}</code>
+              <div class="action-row">
+                <button type="button" class="mini" onclick="copyPhishUrl(this, false)">Copy URL</button>
+                <button type="button" class="mini" onclick="copyPhishUrl(this, true)">Copy Defanged</button>
+                <button type="button" class="mini" onclick="toggleRowDefang(this)">Defang</button>
+              </div>
+            </td>
+            <td>{{ phish.source }}</td>
+            <td style="color: var(--muted); font-size: 0.82rem;">{{ phish.first_seen }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" style="color: var(--muted);">No phishing URLs match the current view.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- KQL Export Modal -->
+  <div class="modal-backdrop" id="kql-modal" onclick="if (event.target === this) closeKqlModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>KQL Hunting Query Export</h3>
+        <button type="button" class="mini" onclick="closeKqlModal()">Close</button>
+      </div>
+      <div style="color: var(--muted); font-size: 0.82rem; margin-bottom: 10px;">
+        Generated from currently visible IOC hashes (up to 50) and OpenPhish domains/URLs (up to 50). Adjust table/column names if your Sentinel/Defender schema differs.
+      </div>
+      <textarea id="kql-output" class="kql-box" spellcheck="false"></textarea>
+      <div class="modal-footer">
+        <span id="kql-modal-status" style="color: var(--muted); font-size: 0.82rem;"></span>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="secondary" onclick="copyKqlTextarea(this)">Copy KQL</button>
+          <button type="button" onclick="downloadKqlFile()">Download .kql</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script>
+    let globalDefanged = false;
+
+    function defangValue(val) {
+      if (!val) return "";
+      return val
+        .replace(/^https:\/\//i, "hxxps[:]//")
+        .replace(/^http:\/\//i, "hxxp[:]//")
+        .replace(/\./g, "[.]");
+    }
+
+    async function copyText(text, btnEl) {
+      try {
+        await navigator.clipboard.writeText(text);
+        if (btnEl) {
+          const prev = btnEl.textContent;
+          btnEl.textContent = "Copied!";
+          setTimeout(() => { btnEl.textContent = prev; }, 1100);
+        }
+      } catch (err) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (btnEl) {
+          const prev = btnEl.textContent;
+          btnEl.textContent = "Copied!";
+          setTimeout(() => { btnEl.textContent = prev; }, 1100);
+        }
+      }
+    }
+
+    function applyRowDefangState(tr, defanged) {
+      const rawUrl = tr.getAttribute("data-raw-url") || "";
+      const rawDomain = tr.getAttribute("data-raw-domain") || "";
+      const urlCode = tr.querySelector(".phish-url-text");
+      const domStrong = tr.querySelector(".phish-domain-text");
+      const rowBtn = tr.querySelector("td:nth-child(2) button:last-child");
+
+      if (urlCode) {
+        urlCode.textContent = defanged ? defangValue(rawUrl) : rawUrl;
+      }
+      if (domStrong) {
+        domStrong.textContent = defanged ? defangValue(rawDomain) : rawDomain;
+      }
+      if (rowBtn) {
+        rowBtn.textContent = defanged ? "Refang" : "Defang";
+      }
+      tr.dataset.defanged = defanged ? "1" : "0";
+    }
+
+    function toggleRowDefang(btnEl) {
+      const tr = btnEl.closest("tr");
+      const nextState = tr.dataset.defanged !== "1";
+      applyRowDefangState(tr, nextState);
+    }
+
+    function toggleDefangAll(btnEl) {
+      globalDefanged = !globalDefanged;
+      document.querySelectorAll("tr[data-raw-url]").forEach((tr) => {
+        applyRowDefangState(tr, globalDefanged);
+      });
+      btnEl.textContent = globalDefanged ? "Refang All" : "Defang All";
+    }
+
+    function copyPhishUrl(btnEl, defang) {
+      const tr = btnEl.closest("tr");
+      const rawUrl = tr.getAttribute("data-raw-url") || "";
+      copyText(defang ? defangValue(rawUrl) : rawUrl, btnEl);
+    }
+
+    function copyPhishDomain(btnEl, defang) {
+      const tr = btnEl.closest("tr");
+      const rawDomain = tr.getAttribute("data-raw-domain") || "";
+      copyText(defang ? defangValue(rawDomain) : rawDomain, btnEl);
+    }
+
+    function copyAllHashes(btnEl) {
+      const hashes = Array.from(document.querySelectorAll("tr[data-sha256]"))
+        .map((tr) => tr.getAttribute("data-sha256"))
+        .filter(Boolean);
+      if (!hashes.length) return;
+      copyText(hashes.join("\n"), btnEl);
+    }
+
+    function copyAllPhishingUrls(btnEl) {
+      const urls = Array.from(document.querySelectorAll("tr[data-raw-url]"))
+        .map((tr) => {
+          const raw = tr.getAttribute("data-raw-url") || "";
+          return tr.dataset.defanged === "1" ? defangValue(raw) : raw;
+        })
+        .filter(Boolean);
+      if (!urls.length) return;
+      copyText(urls.join("\n"), btnEl);
+    }
+
+    function buildKqlQuery() {
+      const hashes = Array.from(document.querySelectorAll("tr[data-sha256]"))
+        .map((tr) => (tr.getAttribute("data-sha256") || "").trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 50);
+
+      const phishRows = Array.from(document.querySelectorAll("tr[data-raw-url]")).slice(0, 50);
+      const domains = Array.from(
+        new Set(
+          phishRows
+            .map((tr) => (tr.getAttribute("data-raw-domain") || "").trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
+      const urls = Array.from(
+        new Set(
+          phishRows
+            .map((tr) => (tr.getAttribute("data-raw-url") || "").trim())
+            .filter(Boolean)
+        )
+      );
+
+      const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      const parts = [];
+
+      parts.push(`// Generated from Local Threat Intel Dashboard (${new Date().toISOString()})`);
+      parts.push(`let lookback = 7d;`);
+
+      if (hashes.length) {
+        const hashList = hashes.map((h) => `  "${esc(h)}"`).join(",\n");
+        parts.push(
+          `\n// 1. MalwareBazaar / VT SHA-256 Hunt (Defender XDR DeviceFileEvents / Sentinel)\n` +
+          `let mal_hashes = dynamic([\n${hashList}\n]);\n` +
+          `DeviceFileEvents\n` +
+          `| where Timestamp >= ago(lookback)\n` +
+          `| where tolower(SHA256) in (mal_hashes)\n` +
+          `| summarize Hits = count(), Devices = make_set(DeviceName, 20), Paths = make_set(FolderPath, 20) by SHA256, FileName, InitiatingProcessFileName`
+        );
+      }
+
+      if (domains.length) {
+        const domList = domains.map((d) => `  "${esc(d)}"`).join(",\n");
+        parts.push(
+          `\n// 2. OpenPhish Domain Hunt (Defender XDR DeviceNetworkEvents / DNS)\n` +
+          `let phish_domains = dynamic([\n${domList}\n]);\n` +
+          `DeviceNetworkEvents\n` +
+          `| where Timestamp >= ago(lookback)\n` +
+          `| where tolower(RemoteUrl) has_any (phish_domains) or tolower(RemoteIP) != ""\n` +
+          `| extend MatchedDomain = tostring(extract("https?://([^/:]+)", 1, tolower(RemoteUrl)))\n` +
+          `| where MatchedDomain in (phish_domains)\n` +
+          `| summarize Hits = count(), Devices = make_set(DeviceName, 20) by MatchedDomain, RemoteUrl, InitiatingProcessFileName`
+        );
+      }
+
+      if (urls.length) {
+        const urlList = urls.map((u) => `  "${esc(u)}"`).join(",\n");
+        parts.push(
+          `\n// 3. Exact OpenPhish URL Hunt (Sentinel / Defender URL Click Events)\n` +
+          `let phish_urls = dynamic([\n${urlList}\n]);\n` +
+          `UrlClickEvents\n` +
+          `| where Timestamp >= ago(lookback)\n` +
+          `| where Url in~ (phish_urls)\n` +
+          `| summarize Clicks = count(), Users = make_set(AccountUpn, 20) by Url, ActionType`
+        );
+      }
+
+      if (!hashes.length && !domains.length && !urls.length) {
+        parts.push(`\n// No IOCs or phishing URLs currently visible in the dashboard.`);
+      }
+
+      return parts.join("\n");
+    }
+
+    async function openKqlExport() {
+      const kql = buildKqlQuery();
+      const textarea = document.getElementById("kql-output");
+      const modalStatus = document.getElementById("kql-modal-status");
+      textarea.value = kql;
+      document.getElementById("kql-modal").classList.add("open");
+      try {
+        await navigator.clipboard.writeText(kql);
+        modalStatus.textContent = "KQL copied to clipboard.";
+      } catch (_) {
+        modalStatus.textContent = "Ready to copy or download.";
+      }
+    }
+
+    function closeKqlModal() {
+      document.getElementById("kql-modal").classList.remove("open");
+    }
+
+    function copyKqlTextarea(btnEl) {
+      const val = document.getElementById("kql-output").value;
+      copyText(val, btnEl);
+      document.getElementById("kql-modal-status").textContent = "Copied latest KQL from editor.";
+    }
+
+    function downloadKqlFile() {
+      const val = document.getElementById("kql-output").value;
+      const blob = new Blob([val], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `threat_intel_hunt_${new Date().toISOString().slice(0, 10)}.kql`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
     async function runRefresh() {
       const btn = document.getElementById("refresh-btn");
       const msg = document.getElementById("status-msg");

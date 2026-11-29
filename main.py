@@ -92,6 +92,19 @@ def dashboard(request: Request, q: str = Query(default="", max_length=120)):
                 """,
                 (like, like, like),
             ).fetchall()
+
+            phishing_urls = conn.execute(
+                """
+                SELECT url, domain, source, first_seen
+                FROM phishing_urls
+                WHERE url LIKE ?
+                   OR domain LIKE ?
+                   OR source LIKE ?
+                ORDER BY first_seen DESC
+                LIMIT 100
+                """,
+                (like, like, like),
+            ).fetchall()
         else:
             iocs = conn.execute(
                 """
@@ -112,11 +125,21 @@ def dashboard(request: Request, q: str = Query(default="", max_length=120)):
                 """
             ).fetchall()
 
+            phishing_urls = conn.execute(
+                """
+                SELECT url, domain, source, first_seen
+                FROM phishing_urls
+                ORDER BY first_seen DESC
+                LIMIT 100
+                """
+            ).fetchall()
+
         total_iocs = conn.execute("SELECT COUNT(*) FROM iocs").fetchone()[0]
         vt_flagged = conn.execute(
             "SELECT COUNT(*) FROM iocs WHERE vt_malicious > 0"
         ).fetchone()[0]
         total_advisories = conn.execute("SELECT COUNT(*) FROM advisories").fetchone()[0]
+        total_phishing = conn.execute("SELECT COUNT(*) FROM phishing_urls").fetchone()[0]
 
     return templates.TemplateResponse(
         request=request,
@@ -125,10 +148,12 @@ def dashboard(request: Request, q: str = Query(default="", max_length=120)):
             "q": term,
             "iocs": iocs,
             "advisories": advisories,
+            "phishing_urls": phishing_urls,
             "stats": {
                 "total_iocs": total_iocs,
                 "vt_flagged": vt_flagged,
                 "total_advisories": total_advisories,
+                "total_phishing": total_phishing,
                 "interval_minutes": POLL_INTERVAL_MINUTES,
             },
         },

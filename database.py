@@ -44,6 +44,13 @@ def init_db() -> None:
                 summary TEXT,
                 extracted_cves TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS phishing_urls (
+                url TEXT PRIMARY KEY,
+                domain TEXT,
+                source TEXT,
+                first_seen TEXT
+            );
             """
         )
 
@@ -107,4 +114,13 @@ def upsert_advisory(item: dict) -> None:
                 item["summary"],
                 item["extracted_cves"],
             ),
+        )
+def upsert_phishing_url(url: str, domain: str, source: str = "OpenPhish") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO phishing_urls (url, domain, source, first_seen)
+            VALUES (?, ?, ?, ?)
+            """,
+            (url, domain, source, datetime.now(timezone.utc).isoformat()),
         )

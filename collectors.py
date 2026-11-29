@@ -9,6 +9,12 @@ from dotenv import load_dotenv
 
 from database import get_conn, update_vt_enrichment, upsert_advisory, upsert_mb_sample
 
+from urllib.parse import urlparse
+from database import get_conn, update_vt_enrichment, upsert_advisory, upsert_mb_sample, upsert_phishing_url
+OPENPHISH_FEED_URL = os.getenv(
+    "OPENPHISH_FEED_URL", "https://openphish.com/feed.txt"
+).strip()
+
 load_dotenv()
 
 VT_API_KEY = os.getenv("VT_API_KEY", "").strip()
@@ -158,8 +164,36 @@ def collect_barracuda_rss() -> int:
     print(f"[RSS] Processed {count} Barracuda items.")
     return count
 
+def collect_openphish(limit: int = 50) -> int:
+    if not OPENPHISH_FEED_URL:
+        print("[OpenPhish] Skipping: OPENPHISH_FEED_URL is not set.")
+        return 0
 
-def run_all_collectors(mb_limit: int = 25, vt_max_lookups: int = 5) -> None:
+    try:
+        resp = requests.get(OPENPHISH_FEED_URL, timeout=20)
+        resp.raise_for_status()
+    except Exception as exc:
+        print(f"[OpenPhish] Fetch failed: {exc}")
+        return 0
+
+    lines = [line.strip() for line in resp.text.splitlines() if line.strip()]
+    count = 0
+    for url in lines[:limit]:
+        domain = urlparse(url).netloc.lower()
+        if domain:
+            upsert_phishing_url(url=url, domain=domain, source="OpenPhish")
+            count += 1
+
+    print(f"[OpenPhish] Processed {count} phishing URLs.")
+    return count
+
+def run_all_collectors(
+    mb_limit: int = 25,
+    vt_max_lookups: int = 5,
+    openphish_limit: int = 50,
+) -> None:
     collect_malwarebazaar(limit=mb_limit)
     collect_barracuda_rss()
+    collect_openphish(limit=openphish_limit)
     enrich_virustotal(max_lookups=vt_max_lookups)
+
