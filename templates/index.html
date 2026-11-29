@@ -16,7 +16,7 @@
       --warn: #fbbf24;
       --ok: #34d399;
     }
-    * { box-sizing: border-box; }
+    *, *::before, *::after { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
@@ -255,7 +255,7 @@
                 <code>{{ row.sha256[:16] }}...</code>
               </a>
               <div class="action-row">
-                <button type="button" class="mini" onclick='copyText({{ row.sha256 | tojson }}, this)'>Copy SHA-256</button>
+                <button type="button" class="mini" data-copy="{{ row.sha256 | urlencode }}" onclick="copyDataAttr(this)">Copy SHA-256</button>
               </div>
             </td>
             <td><strong>{{ row.file_name or "Unknown" }}</strong></td>
@@ -298,6 +298,7 @@
         </thead>
         <tbody>
           {% for adv in advisories %}
+          {% set ref_text = adv.title ~ " | CVEs: " ~ (adv.extracted_cves or "None") ~ " | " ~ (adv.link or "") %}
           <tr>
             <td>
               {% if adv.link %}
@@ -306,18 +307,14 @@
                 <strong>{{ adv.title }}</strong>
               {% endif %}
               <div class="action-row">
-                <button
-                  type="button"
-                  class="mini"
-                  onclick='copyText({{ (adv.title ~ " | CVEs: " ~ (adv.extracted_cves or "None") ~ " | " ~ (adv.link or "")) | tojson }}, this)'
-                >Copy Ref</button>
+                <button type="button" class="mini" data-copy="{{ ref_text | urlencode }}" onclick="copyDataAttr(this)">Copy Ref</button>
               </div>
             </td>
             <td>
               <code>{{ adv.extracted_cves or "None detected" }}</code>
               {% if adv.extracted_cves %}
                 <div class="action-row">
-                  <button type="button" class="mini" onclick='copyText({{ adv.extracted_cves | tojson }}, this)'>Copy CVEs</button>
+                  <button type="button" class="mini" data-copy="{{ adv.extracted_cves | urlencode }}" onclick="copyDataAttr(this)">Copy CVEs</button>
                 </div>
               {% endif %}
             </td>
@@ -430,6 +427,11 @@
           setTimeout(() => { btnEl.textContent = prev; }, 1100);
         }
       }
+    }
+
+    function copyDataAttr(btnEl) {
+      const encoded = btnEl.getAttribute("data-copy") || "";
+      copyText(decodeURIComponent(encoded), btnEl);
     }
 
     function applyRowDefangState(tr, defanged) {
